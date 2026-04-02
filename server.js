@@ -2,6 +2,7 @@ const crypto = require("crypto");
 const express = require("express");
 const fs = require("fs");
 const path = require("path");
+const { Pool } = require("pg");
 
 loadEnvFile();
 
@@ -12,6 +13,10 @@ const dataDir = path.join(__dirname, "data");
 const dataFile = path.join(dataDir, "store.json");
 const frontendDir = path.join(__dirname, "frontend");
 const allowedOrigin = process.env.FRONTEND_ORIGIN || "*";
+const migrationsDir = path.join(__dirname, "supabase", "migrations");
+const localSchemaFile = path.join(migrationsDir, "202604020001_resume_relay.sql");
+
+let pool = null;
 
 app.use(express.json());
 app.use((request, response, next) => {
@@ -38,18 +43,25 @@ app.get("/api/config", (_request, response) => {
         process.env.LINKEDIN_CLIENT_SECRET &&
         process.env.LINKEDIN_REDIRECT_URI
     ),
-    callbackUrl: process.env.LINKEDIN_REDIRECT_URI || null
+    callbackUrl: process.env.LINKEDIN_REDIRECT_URI || null,
+    supabaseConfigured: Boolean(process.env.SUPABASE_URL && process.env.SUPABASE_DB_URL),
+    supabaseProjectRef: process.env.SUPABASE_PROJECT_REF || null
   });
 });
 
-app.get("/api/session", (request, response) => {
-  const { sessionId, state } = ensureState(request);
+app.get("/api/supervisor/status", async (_request, response) => {
+  const result = await checkSupabaseConnection();
+  response.status(result.ok ? 200 : 500).json(result);
+});
+
+app.get("/api/session", async (request, response) => {
+  const { sessionId, state } = await ensureState(request);
   response.setHeader("X-Session-Id", sessionId);
   response.json(state);
 });
 
-app.post("/api/demo/connect", (request, response) => {
-  const { sessionId, state, store } = ensureState(request);
+app.post("/api/demo/connect", async (request, response) => {
+  const { sessionId, state } = await ensureState(request);
   const updated = createConnectedState(state, {
     mode: "demo",
     provider: "LinkedIn Demo",
@@ -59,16 +71,18 @@ app.post("/api/demo/connect", (request, response) => {
       state.profile.headline && state.profile.headline !== "Your LinkedIn-connected resume draft"
         ? state.profile.headline
         : "Data Analyst Candidate",
-    profileUrl: "https://www.linkedin.com/in/demo-aarav-mehta"
+    profileUrl: "https://www.linkedin.com/in/demo-aarav-mehta",
+    linkedinSub: null
   });
-  store.sessions[sessionId] = updated;
-  saveStore(store);
+
+  updated.userId = updated.userId || crypto.randomUUID();
+  await saveState(sessionId, updated);
   response.setHeader("X-Session-Id", sessionId);
   response.json(updated);
 });
 
-app.patch("/api/profile", (request, response) => {
-  const { sessionId, state, store } = ensureState(request);
+app.patch("/api/profile", async (request, response) => {
+  const { sessionId, state } = await ensureState(request);
   const body = request.body || {};
   const profile = state.profile;
   const resume = state.resume || createEmptyResume();
@@ -93,14 +107,13 @@ app.patch("/api/profile", (request, response) => {
   }
 
   state.resume = resume;
-  store.sessions[sessionId] = state;
-  saveStore(store);
+  await saveState(sessionId, state);
   response.setHeader("X-Session-Id", sessionId);
   response.json(state);
 });
 
-app.patch("/api/settings", (request, response) => {
-  const { sessionId, state, store } = ensureState(request);
+app.patch("/api/settings", async (request, response) => {
+  const { sessionId, state } = await ensureState(request);
   const body = request.body || {};
 
   if (body.providers && typeof body.providers === "object") {
@@ -116,14 +129,13 @@ app.patch("/api/settings", (request, response) => {
   }
 
   state.providers = buildProviders(state);
-  store.sessions[sessionId] = state;
-  saveStore(store);
+  await saveState(sessionId, state);
   response.setHeader("X-Session-Id", sessionId);
   response.json(state);
 });
 
-app.post("/api/feed/simulate", (request, response) => {
-  const { sessionId, state, store } = ensureState(request);
+app.post("/api/feed/simulate", async (request, response) => {
+  const { sessionId, state } = await ensureState(request);
   if (!state.connected) {
     response.status(400).json({ error: "Connect an account before simulating achievements." });
     return;
@@ -134,31 +146,29 @@ app.post("/api/feed/simulate", (request, response) => {
   state.metrics.pendingItems = state.feed.filter((item) => !item.syncedToResume).length;
   state.metrics.totalAchievements = state.feed.length;
   state.providers = buildProviders(state);
-  store.sessions[sessionId] = state;
-  saveStore(store);
+
+  await saveState(sessionId, state);
   response.setHeader("X-Session-Id", sessionId);
   response.json(state);
 });
 
-app.post("/api/sync/run", (request, response) => {
-  const { sessionId, state, store } = ensureState(request);
+app.post("/api/sync/run", async (request, response) => {
+  const { sessionId, state } = await ensureState(request);
   if (!state.connected) {
     response.status(400).json({ error: "No connected account found." });
     return;
   }
 
   const synced = runSync(state);
-  store.sessions[sessionId] = synced;
-  saveStore(store);
+  await saveState(sessionId, synced);
   response.setHeader("X-Session-Id", sessionId);
   response.json(synced);
 });
 
-app.post("/api/auth/logout", (request, response) => {
-  const { sessionId, store } = ensureState(request);
+app.post("/api/auth/logout", async (request, response) => {
+  const { sessionId } = await ensureState(request);
   const reset = createInitialState();
-  store.sessions[sessionId] = reset;
-  saveStore(store);
+  await saveState(sessionId, reset);
   response.setHeader("X-Session-Id", sessionId);
   response.json(reset);
 });
@@ -231,9 +241,8 @@ app.get("/auth/linkedin/callback", async (request, response) => {
     }
 
     const profile = await profileResponse.json();
-    const store = readStore();
-    const existing = store.sessions[stored.sessionId] || createInitialState();
-    store.sessions[stored.sessionId] = createConnectedState(existing, {
+    const { state } = await ensureState({ get: () => stored.sessionId, query: { sessionId: stored.sessionId } });
+    const nextState = createConnectedState(state, {
       mode: "live",
       provider: "LinkedIn",
       name:
@@ -241,10 +250,13 @@ app.get("/auth/linkedin/callback", async (request, response) => {
         profile.name ||
         "LinkedIn Member",
       email: profile.email || "Email unavailable",
-      headline: existing.profile.headline || "LinkedIn-connected candidate",
-      profileUrl: profile.profile || null
+      headline: state.profile.headline || "LinkedIn-connected candidate",
+      profileUrl: profile.profile || null,
+      linkedinSub: profile.sub || null
     });
-    saveStore(store);
+    nextState.userId = nextState.userId || crypto.randomUUID();
+
+    await saveState(stored.sessionId, nextState);
 
     const redirectUrl = new URL(stored.returnTo || getDefaultReturnTo());
     redirectUrl.searchParams.set("sessionId", stored.sessionId);
@@ -268,9 +280,192 @@ app.use((_request, response) => {
   response.status(404).send("Frontend not built yet.");
 });
 
-app.listen(port, () => {
-  console.log(`Resume Relay running at http://localhost:${port}`);
-});
+start();
+
+async function start() {
+  await initializePersistence();
+  app.listen(port, () => {
+    console.log(`Resume Relay running at http://localhost:${port}`);
+  });
+}
+
+async function initializePersistence() {
+  if (process.env.SUPABASE_DB_URL) {
+    pool = new Pool({
+      connectionString: process.env.SUPABASE_DB_URL,
+      ssl: { rejectUnauthorized: false }
+    });
+    await ensureDatabaseSchema();
+  }
+}
+
+async function ensureDatabaseSchema() {
+  const schemaSql = fs.readFileSync(localSchemaFile, "utf8");
+  await pool.query(schemaSql);
+}
+
+async function ensureState(request) {
+  const sessionId = getOrCreateSessionId(request);
+
+  if (pool) {
+    const result = await pool.query(
+      "select state from app_sessions where session_id = $1",
+      [sessionId]
+    );
+
+    if (result.rowCount > 0) {
+      return { sessionId, state: result.rows[0].state };
+    }
+
+    const initial = createInitialState();
+    await saveState(sessionId, initial);
+    return { sessionId, state: initial };
+  }
+
+  const store = readStore();
+  if (!store.sessions[sessionId]) {
+    store.sessions[sessionId] = createInitialState();
+    saveStore(store);
+  }
+  return { sessionId, state: store.sessions[sessionId] };
+}
+
+async function saveState(sessionId, state) {
+  if (pool) {
+    await persistStateToDatabase(sessionId, state);
+    return;
+  }
+
+  const store = readStore();
+  store.sessions[sessionId] = state;
+  saveStore(store);
+}
+
+async function persistStateToDatabase(sessionId, state) {
+  const client = await pool.connect();
+
+  try {
+    await client.query("begin");
+
+    if (state.userId) {
+      await client.query(
+        `insert into app_users (id, provider, linkedin_sub, email, name, headline, profile_url)
+         values ($1, $2, $3, $4, $5, $6, $7)
+         on conflict (id) do update set
+           provider = excluded.provider,
+           linkedin_sub = coalesce(excluded.linkedin_sub, app_users.linkedin_sub),
+           email = excluded.email,
+           name = excluded.name,
+           headline = excluded.headline,
+           profile_url = excluded.profile_url,
+           updated_at = now()`,
+        [
+          state.userId,
+          state.profile.provider,
+          state.profile.linkedinSub || null,
+          state.profile.email,
+          state.profile.name,
+          state.profile.headline,
+          state.profile.profileUrl
+        ]
+      );
+
+      await client.query(
+        `insert into app_user_settings (user_id, target_role, sync_cadence, custom_summary, providers_json)
+         values ($1, $2, $3, $4, $5::jsonb)
+         on conflict (user_id) do update set
+           target_role = excluded.target_role,
+           sync_cadence = excluded.sync_cadence,
+           custom_summary = excluded.custom_summary,
+           providers_json = excluded.providers_json,
+           updated_at = now()`,
+        [
+          state.userId,
+          state.settings.targetRole,
+          state.settings.syncCadence,
+          state.settings.customSummary || "",
+          JSON.stringify(state.settings.providers)
+        ]
+      );
+
+      await client.query(
+        `insert into app_resume_state (user_id, name, headline, summary, achievements, skills)
+         values ($1, $2, $3, $4, $5::jsonb, $6::jsonb)
+         on conflict (user_id) do update set
+           name = excluded.name,
+           headline = excluded.headline,
+           summary = excluded.summary,
+           achievements = excluded.achievements,
+           skills = excluded.skills,
+           updated_at = now()`,
+        [
+          state.userId,
+          state.resume.name,
+          state.resume.headline,
+          state.resume.summary,
+          JSON.stringify(state.resume.achievements),
+          JSON.stringify(state.resume.skills)
+        ]
+      );
+
+      await client.query("delete from app_achievements where user_id = $1", [state.userId]);
+      for (const achievement of state.feed) {
+        await client.query(
+          `insert into app_achievements
+           (id, user_id, source, kind, title, description, impact, skills, action_verb, event_timestamp, synced_to_resume, synced_at)
+           values ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $10, $11, $12)`,
+          [
+            achievement.id,
+            state.userId,
+            achievement.source,
+            achievement.kind,
+            achievement.title,
+            achievement.description,
+            achievement.impact || "",
+            JSON.stringify(achievement.skills),
+            achievement.actionVerb,
+            achievement.timestamp,
+            achievement.syncedToResume,
+            achievement.syncedAt
+          ]
+        );
+      }
+
+      await client.query("delete from app_sync_history where user_id = $1", [state.userId]);
+      for (const historyItem of state.syncHistory) {
+        await client.query(
+          `insert into app_sync_history (id, user_id, run_at, items_processed, source_mix, mode)
+           values ($1, $2, $3, $4, $5, $6)`,
+          [
+            historyItem.id,
+            state.userId,
+            historyItem.timestamp,
+            historyItem.itemsProcessed,
+            historyItem.sourceMix,
+            historyItem.mode
+          ]
+        );
+      }
+    }
+
+    await client.query(
+      `insert into app_sessions (session_id, user_id, state)
+       values ($1, $2, $3::jsonb)
+       on conflict (session_id) do update set
+         user_id = excluded.user_id,
+         state = excluded.state,
+         updated_at = now()`,
+      [sessionId, state.userId || null, JSON.stringify(state)]
+    );
+
+    await client.query("commit");
+  } catch (error) {
+    await client.query("rollback");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
 
 function runSync(state) {
   const generatedBullets = [];
@@ -330,7 +525,9 @@ function createConnectedState(existingState, profileInput) {
   const next = clone(existingState);
   next.connected = true;
   next.mode = profileInput.mode;
+  next.userId = next.userId || crypto.randomUUID();
   next.profile.provider = profileInput.provider;
+  next.profile.linkedinSub = profileInput.linkedinSub || next.profile.linkedinSub || null;
   next.profile.name = profileInput.name;
   next.profile.email = profileInput.email;
   next.profile.headline = profileInput.headline;
@@ -347,10 +544,12 @@ function createConnectedState(existingState, profileInput) {
 
 function createInitialState() {
   const state = {
+    userId: null,
     connected: false,
     mode: "disconnected",
     profile: {
       provider: "LinkedIn",
+      linkedinSub: null,
       name: "Not connected",
       email: "No account linked",
       headline: "Your LinkedIn-connected resume draft",
@@ -402,7 +601,7 @@ function buildProviders(state) {
       name: "LinkedIn",
       status: state.connected ? "Connected" : "Awaiting OAuth",
       detail: state.connected
-        ? "Identity is linked and ready for sync jobs."
+        ? "Identity is linked and stored per user in Supabase."
         : "Use official OAuth to link the user's LinkedIn account."
     },
     {
@@ -530,27 +729,17 @@ function summarizeSources(feed) {
     .join(", ");
 }
 
-function ensureState(request) {
-  const sessionId = getOrCreateSessionId(request);
-  const store = readStore();
-  if (!store.sessions[sessionId]) {
-    store.sessions[sessionId] = createInitialState();
-    saveStore(store);
-  }
-  return { sessionId, store, state: store.sessions[sessionId] };
-}
-
 function getOrCreateSessionId(request) {
   return getSessionId(request) || crypto.randomUUID();
 }
 
 function getSessionId(request) {
-  const headerValue = request.get("X-Session-Id");
+  const headerValue = request.get ? request.get("X-Session-Id") : null;
   if (headerValue) {
     return headerValue;
   }
 
-  if (typeof request.query.sessionId === "string" && request.query.sessionId) {
+  if (request.query && typeof request.query.sessionId === "string" && request.query.sessionId) {
     return request.query.sessionId;
   }
 
@@ -628,4 +817,48 @@ function loadEnvFile() {
       process.env[key] = value;
     }
   });
+}
+
+async function checkSupabaseConnection() {
+  if (!process.env.SUPABASE_URL || !process.env.SUPABASE_DB_URL) {
+    return {
+      ok: false,
+      provider: "supabase",
+      message: "Supabase environment variables are missing."
+    };
+  }
+
+  const client = new Pool({
+    connectionString: process.env.SUPABASE_DB_URL,
+    ssl: { rejectUnauthorized: false },
+    max: 1
+  });
+
+  try {
+    const versionResult = await client.query(
+      `select current_database() as database_name,
+              now() as server_time,
+              (select count(*) from information_schema.tables where table_name in
+                ('app_users','app_user_settings','app_resume_state','app_achievements','app_sync_history','app_sessions')
+              ) as relay_tables`
+    );
+    return {
+      ok: true,
+      provider: "supabase",
+      projectRef: process.env.SUPABASE_PROJECT_REF || null,
+      url: process.env.SUPABASE_URL,
+      database: versionResult.rows[0].database_name,
+      serverTime: versionResult.rows[0].server_time,
+      relayTables: Number(versionResult.rows[0].relay_tables)
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      provider: "supabase",
+      projectRef: process.env.SUPABASE_PROJECT_REF || null,
+      message: error.message
+    };
+  } finally {
+    await client.end().catch(() => {});
+  }
 }

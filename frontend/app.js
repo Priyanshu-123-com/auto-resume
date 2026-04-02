@@ -31,7 +31,6 @@ const elements = {
   resumeSummary: document.querySelector("#resumeSummary"),
   resumeAchievements: document.querySelector("#resumeAchievements"),
   resumeSkills: document.querySelector("#resumeSkills"),
-  architectureList: document.querySelector("#architectureList"),
   sourceBadge: document.querySelector("#sourceBadge"),
   profileMeta: document.querySelector("#profileMeta"),
   syncHistoryList: document.querySelector("#syncHistoryList"),
@@ -80,7 +79,7 @@ async function loadConfig() {
       callbackUrl: null,
       apiAvailable: false
     };
-    setNote("The API is not reachable. Check the backend deployment URL in `frontend/config.js`.");
+    setNote("The app could not reach the service. Check the API URL in `frontend/config.js`.");
   }
 }
 
@@ -94,7 +93,7 @@ async function loadSession() {
 
 function handleConnectLinkedIn() {
   if (state.config?.apiAvailable === false) {
-    setNote("The backend is offline. Fix the API base and try LinkedIn again.");
+    setNote("The service is unavailable right now. Check the API URL and try LinkedIn again.");
     return;
   }
 
@@ -231,7 +230,6 @@ function render() {
   renderHistory();
   renderResume();
   renderBullets();
-  renderArchitecture();
 }
 
 function syncFormInputs() {
@@ -256,7 +254,7 @@ function renderStatus() {
     ? `Connected (${mode})`
     : "Not connected";
   elements.oauthStatus.textContent = config.apiAvailable === false
-    ? "Backend offline"
+    ? "Service unavailable"
     : config.linkedinConfigured
       ? "OAuth ready"
       : "Credentials missing";
@@ -373,26 +371,6 @@ function renderResume() {
   });
 }
 
-function renderArchitecture() {
-  const items = [
-    state.config?.apiAvailable === false
-      ? "The backend is currently offline or the API base is wrong in `frontend/config.js`."
-      : state.config?.linkedinConfigured
-        ? "LinkedIn OAuth is configured on the backend service using official OpenID Connect scopes."
-        : "LinkedIn OAuth routes are wired, but backend environment variables are still needed.",
-    "The frontend stores a session id locally and sends it to the API, which is safer for split-domain MVP hosting than same-site cookies.",
-    "Incoming achievements can come from LinkedIn, issuer connectors, or email parsing workflows.",
-    "This repo is ready to split across Vercel for the frontend and a free backend host like Render."
-  ];
-
-  elements.architectureList.innerHTML = "";
-  items.forEach((item) => {
-    const li = document.createElement("li");
-    li.textContent = item;
-    elements.architectureList.appendChild(li);
-  });
-}
-
 function hydrateSessionFromUrl() {
   const params = new URLSearchParams(window.location.search);
   const sessionId = params.get("sessionId");
@@ -476,11 +454,11 @@ async function fetchJson(path, options = {}) {
 function createFallbackSession() {
   return {
     connected: false,
-    mode: "offline",
+    mode: "setup",
     profile: {
       provider: "LinkedIn",
-      name: "Backend offline",
-      email: "Fix frontend/config.js",
+      name: "Resume Relay",
+      email: "Service setup required",
       headline: ""
     },
     settings: {
@@ -494,9 +472,9 @@ function createFallbackSession() {
     },
     providers: [
       {
-        name: "Backend API",
-        status: "Offline",
-        detail: "Point `frontend/config.js` to the backend service so Connect, Sync, and profile actions can work."
+        name: "Resume Relay Service",
+        status: "Setup needed",
+        detail: "Point `frontend/config.js` to the deployed service so sign-in, sync, and profile actions can work."
       }
     ],
     feed: [],

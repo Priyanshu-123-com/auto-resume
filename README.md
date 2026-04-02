@@ -1,59 +1,85 @@
 # Resume Relay
 
-Resume Relay is a deployable MVP for automatically keeping a resume current from connected achievement sources.
+Resume Relay is a deployable MVP for automatically keeping a resume current from connected achievement sources such as LinkedIn posts, certificates, and issuer badges.
 
-## Repo shape
+## What it does
 
-- `frontend/`: static frontend intended for Vercel
-- `server.js`: Node backend intended for a free host such as Render
-- `render.yaml`: starter config for Render
-- `data/store.json`: local persistence during development
+- lets a user connect LinkedIn once
+- keeps a per-user backend session
+- stores profile settings, resume state, achievements, and sync history in Supabase Postgres
+- turns incoming achievements into resume-ready bullet points
+- supports demo mode for testing without live LinkedIn credentials
+- exports the generated resume as text and supports print/PDF
 
-## MVP features
-
-- LinkedIn OAuth entry points for real account connection
-- demo mode so the product can be tested without live credentials
-- persistent local storage for local development
-- editable profile and resume preferences
-- simulated incoming achievements for end-to-end demos
-- sync worker that converts feed items into resume bullets
-- sync history, source status, and resume export
-- split-domain session handling using `X-Session-Id`, which is friendlier for Vercel + external backend hosting than same-site cookies
-
-## Deploy plan
+## Architecture
 
 ### Frontend
 
-- Create a Vercel project from the `frontend/` directory
-- Update `frontend/config.js` to point at the deployed backend URL
+- folder: `frontend/`
+- intended host: Vercel
+- talks to the backend through the API base defined in `frontend/config.js`
+- uses a stored `sessionId` and sends it as `X-Session-Id` for split-domain deployments
 
 ### Backend
 
-- Deploy the root project on Render free tier or a similar free Node host
-- Add environment variables from `.env.example`
-- Set `FRONTEND_ORIGIN` to the Vercel domain
-- Set `LINKEDIN_REDIRECT_URI` to `https://your-backend-domain/auth/linkedin/callback`
+- entrypoint: `server.js`
+- runtime: Node.js + Express
+- intended host: Render or another free Node host
+- handles LinkedIn OAuth, session state, sync logic, and Supabase persistence
 
-## Why this stack
+### Database
 
-This product should use:
+- provider: Supabase Postgres
+- driver: `pg`
+- migration file: `supabase/migrations/202604020001_resume_relay.sql`
 
-- OAuth / OpenID Connect for account linking
-- official LinkedIn APIs where permitted
-- issuer connectors like Coursera, Google, or Microsoft Learn
-- backend sync workers and webhooks/polling when available
+## Database tables
 
-MCP is not the right mechanism for linking user accounts.
+The backend creates and uses these tables:
 
-## Run locally
+- `app_users`
+- `app_user_settings`
+- `app_resume_state`
+- `app_achievements`
+- `app_sync_history`
+- `app_sessions`
+
+These support proper per-user storage instead of a single shared local state file.
+
+## Repo structure
+
+- `frontend/`: deployable static frontend
+- `server.js`: backend API and LinkedIn OAuth flow
+- `supabase/migrations/`: SQL schema for the app
+- `render.yaml`: starter backend deploy config for Render
+- `.env.example`: required environment variables
+- `data/store.json`: local fallback storage used only when a DB connection is not configured
+
+## Environment variables
+
+Set these in local `.env` and in your backend host:
+
+- `PORT`
+- `FRONTEND_ORIGIN`
+- `LINKEDIN_CLIENT_ID`
+- `LINKEDIN_CLIENT_SECRET`
+- `LINKEDIN_REDIRECT_URI`
+- `SUPABASE_PROJECT_REF`
+- `SUPABASE_URL`
+- `SUPABASE_PUBLISHABLE_KEY`
+- `SUPABASE_DB_URL`
+
+Use `.env.example` as the template.
+
+## Local development
 
 1. Install dependencies:
 
    `npm install`
 
-2. Optional: create `.env` from `.env.example` for real LinkedIn OAuth.
+2. Create `.env` from `.env.example`
 
-3. Start the app:
+3. Start the backend:
 
    `npm start`
 
@@ -61,6 +87,40 @@ MCP is not the right mechanism for linking user accounts.
 
    `http://localhost:3000`
 
-## Current limitation
+## Deployment
 
-The product architecture is MVP-ready, but real production-grade auto-ingestion from LinkedIn is still constrained by LinkedIn API product access. For broad coverage, combine LinkedIn sign-in with direct issuer connectors and notification-based ingestion.
+### Frontend on Vercel
+
+- import the repo into Vercel
+- set the root directory to `frontend`
+- update `frontend/config.js` to point to the deployed backend URL
+
+### Backend on Render
+
+- deploy the root project as a Node web service
+- use `npm install` as the build command
+- use `npm start` as the start command
+- add all env vars from `.env.example`
+- set `FRONTEND_ORIGIN` to your Vercel app URL
+- set `LINKEDIN_REDIRECT_URI` to:
+
+  `https://your-backend-domain/auth/linkedin/callback`
+
+## LinkedIn OAuth notes
+
+- the app uses official LinkedIn OAuth/OpenID Connect entry points
+- full automatic ingestion of all LinkedIn achievement activity is still limited by LinkedIn product access
+- the practical product strategy is LinkedIn sign-in plus direct issuer connectors
+
+## Supabase status
+
+This project has already been tested against a Supabase Postgres instance, and the backend successfully:
+
+- connected to the database
+- created the required tables
+- stored per-user session data
+- stored achievements and sync history
+
+## Security note
+
+If any database password or secret was pasted into chat or local config during setup, rotate it after configuration is complete.

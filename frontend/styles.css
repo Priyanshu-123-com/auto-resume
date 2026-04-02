@@ -64,8 +64,7 @@ select {
   padding: 30px;
 }
 
-.resume-panel,
-.architecture-panel {
+.resume-panel {
   grid-column: 1 / -1;
 }
 
@@ -116,7 +115,6 @@ h1 {
 .resume-list,
 .feed-body,
 .provider-detail,
-.architecture-list,
 .feed-meta,
 .history-meta {
   color: var(--muted);
@@ -127,7 +125,6 @@ h1 {
 .profile-meta,
 .feed-body,
 .provider-detail,
-.architecture-list,
 .history-meta {
   line-height: 1.6;
 }
@@ -155,8 +152,7 @@ h1 {
 
 .hero-card ol,
 .generated-bullets,
-.resume-list,
-.architecture-list {
+.resume-list {
   padding-left: 18px;
 }
 
@@ -355,8 +351,7 @@ button:disabled {
     grid-template-columns: 1fr;
   }
 
-  .resume-panel,
-  .architecture-panel {
+  .resume-panel {
     grid-column: auto;
   }
 }
@@ -392,8 +387,7 @@ button:disabled {
   .sync-panel,
   .profile-panel,
   .feed-panel,
-  .history-panel,
-  .architecture-panel {
+  .history-panel {
     display: none;
   }
 
