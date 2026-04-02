@@ -81,6 +81,31 @@ app.post("/api/demo/connect", async (request, response) => {
   response.json(updated);
 });
 
+app.post("/api/auth/supabase/connect", async (request, response) => {
+  const { sessionId, state } = await ensureState(request);
+  const body = request.body || {};
+
+  if (!body.user || !body.user.id) {
+    response.status(400).json({ error: "Supabase user payload is required." });
+    return;
+  }
+
+  const nextState = createConnectedState(state, {
+    mode: "live",
+    provider: "LinkedIn via Supabase",
+    name: body.user.name || body.user.email || "Resume Relay User",
+    email: body.user.email || "Email unavailable",
+    headline: body.user.headline || state.profile.headline || "LinkedIn-connected candidate",
+    profileUrl: body.user.profileUrl || null,
+    linkedinSub: body.user.id
+  });
+
+  nextState.userId = nextState.userId || body.user.id;
+  await saveState(sessionId, nextState);
+  response.setHeader("X-Session-Id", sessionId);
+  response.json(nextState);
+});
+
 app.patch("/api/profile", async (request, response) => {
   const { sessionId, state } = await ensureState(request);
   const body = request.body || {};

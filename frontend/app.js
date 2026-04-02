@@ -1,10 +1,16 @@
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+
 const API_BASE = (window.RESUME_RELAY_API_BASE || "").replace(/\/$/, "");
 const SESSION_KEY = "resume-relay-session-id";
+const SUPABASE_URL = window.RESUME_RELAY_SUPABASE_URL || "";
+const SUPABASE_KEY = window.RESUME_RELAY_SUPABASE_PUBLISHABLE_KEY || "";
+const supabase = SUPABASE_URL && SUPABASE_KEY ? createClient(SUPABASE_URL, SUPABASE_KEY) : null;
 
 const state = {
   config: null,
   session: null,
-  sessionId: getStoredSessionId()
+  sessionId: getStoredSessionId(),
+  authUser: null
 };
 
 const elements = {
@@ -53,8 +59,10 @@ async function start() {
   handleLinkedInResultBanner();
   hydrateSessionFromUrl();
   bindEvents();
+  await initializeAuth();
   await loadConfig();
   await loadSession();
+  await syncSupabaseUserToBackend();
   render();
 }
 
@@ -69,43 +77,67 @@ function bindEvents() {
   elements.saveProfileButton.addEventListener("click", handleSaveProfile);
 }
 
+async function initializeAuth() {
+  if (!supabase) {
+    return;
+  }
+
+  const { data } = await supabase.auth.getSession();
+  state.authUser = normalizeSupabaseUser(data.session?.user || null);
+}
+
 async function loadConfig() {
   try {
     state.config = await fetchJson("/api/config");
     state.config.apiAvailable = true;
-  } catch (error) {
+  } catch (_error) {
     state.config = {
       linkedinConfigured: false,
       callbackUrl: null,
       apiAvailable: false
     };
-    setNote("The app could not reach the service. Check the API URL in `frontend/config.js`.");
   }
 }
 
 async function loadSession() {
   try {
     state.session = await fetchJson("/api/session");
-  } catch (error) {
+  } catch (_error) {
     state.session = createFallbackSession();
   }
 }
 
-function handleConnectLinkedIn() {
-  if (state.config?.apiAvailable === false) {
-    setNote("The service is unavailable right now. Check the API URL and try LinkedIn again.");
+async function syncSupabaseUserToBackend() {
+  if (!state.authUser || state.config?.apiAvailable === false) {
     return;
   }
 
-  if (!state.config?.linkedinConfigured) {
-    setNote("LinkedIn credentials are missing on the backend service.");
+  try {
+    state.session = await fetchJson("/api/auth/supabase/connect", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ user: state.authUser })
+    });
+  } catch (_error) {
+    setNote("LinkedIn sign-in worked, but syncing the app profile still needs a reachable backend.");
+  }
+}
+
+async function handleConnectLinkedIn() {
+  if (!supabase) {
+    setNote("Supabase Auth is not configured in the frontend yet.");
     return;
   }
 
-  const returnTo = window.location.origin + window.location.pathname;
-  const sessionId = ensureSessionId();
-  window.location.href =
-    `${API_BASE}/auth/linkedin/start?sessionId=${encodeURIComponent(sessionId)}&returnTo=${encodeURIComponent(returnTo)}`;
+  const redirectTo = window.location.origin + window.location.pathname;
+  const { error } = await supabase.auth.signInWithOAuth({
+    provider: "linkedin_oidc",
+    options: { redirectTo }
+  });
+
+  if (error) {
+    setNote(`LinkedIn sign-in could not start: ${error.message}`);
+  }
 }
 
 async function handleConnectDemo() {
@@ -113,7 +145,7 @@ async function handleConnectDemo() {
     state.session = await fetchJson("/api/demo/connect", { method: "POST" });
     setNote("Demo account connected. You can now simulate achievements and run sync.");
     render();
-  } catch (error) {
+  } catch (_error) {
     setNote("Demo mode could not start. Make sure the backend is running.");
   }
 }
@@ -128,8 +160,8 @@ async function handleSyncNow() {
     state.session = await fetchJson("/api/sync/run", { method: "POST" });
     setNote("Sync completed and the resume draft was refreshed.");
     render();
-  } catch (error) {
-    setNote("Sync failed. Reconnect the account or restart the backend.");
+  } catch (_error) {
+    setNote("Sync failed. Check that the backend service is deployed and reachable.");
   }
 }
 
@@ -143,19 +175,26 @@ async function handleSimulateAchievement() {
     state.session = await fetchJson("/api/feed/simulate", { method: "POST" });
     setNote("A new achievement arrived in the feed. Run auto-sync to add it to the resume.");
     render();
-  } catch (error) {
+  } catch (_error) {
     setNote("Could not simulate a new achievement right now.");
   }
 }
 
 async function handleDisconnect() {
+  if (supabase) {
+    await supabase.auth.signOut().catch(() => {});
+    state.authUser = null;
+  }
+
   try {
     state.session = await fetchJson("/api/auth/logout", { method: "POST" });
-    setNote("Workspace reset. You can reconnect or use demo mode again.");
-    render();
-  } catch (error) {
-    setNote("Reset failed because the backend is unavailable.");
+    setNote("Account disconnected.");
+  } catch (_error) {
+    state.session = createFallbackSession();
+    setNote("Signed out from LinkedIn. Backend sync will work once the service URL is reachable.");
   }
+
+  render();
 }
 
 async function handleSaveProfile() {
@@ -186,18 +225,18 @@ async function handleSaveProfile() {
 
     setNote("Profile and sync preferences saved.");
     render();
-  } catch (error) {
-    setNote("Could not save profile settings. Make sure the backend is running.");
+  } catch (_error) {
+    setNote("Could not save profile settings. Make sure the backend is reachable.");
   }
 }
 
 function handleSaveResume() {
-  if (!state.session?.resume) {
+  const resume = state.session?.resume;
+  if (!resume) {
     setNote("Nothing to export yet.");
     return;
   }
 
-  const resume = state.session.resume;
   const lines = [
     resume.name,
     resume.headline,
@@ -245,39 +284,49 @@ function syncFormInputs() {
 }
 
 function renderStatus() {
-  const connected = Boolean(state.session?.connected);
-  const mode = state.session?.mode || "disconnected";
+  const connected = Boolean(state.session?.connected || state.authUser);
+  const mode = state.session?.mode || (state.authUser ? "supabase" : "disconnected");
   const config = state.config || {};
   const metrics = state.session?.metrics || { pendingItems: 0, totalAchievements: 0, lastSyncCount: 0 };
 
   elements.connectionStatus.textContent = connected
     ? `Connected (${mode})`
     : "Not connected";
-  elements.oauthStatus.textContent = config.apiAvailable === false
-    ? "Service unavailable"
-    : config.linkedinConfigured
-      ? "OAuth ready"
-      : "Credentials missing";
+  elements.oauthStatus.textContent = supabase
+    ? "Supabase Auth ready"
+    : config.apiAvailable === false
+      ? "Service setup needed"
+      : config.linkedinConfigured
+        ? "OAuth ready"
+        : "Credentials missing";
   elements.syncStatus.textContent = state.session?.lastSyncAt
     ? `Last sync: ${formatDate(state.session.lastSyncAt)}`
     : "No sync yet";
   elements.sourceBadge.textContent = connected
-    ? `${state.session.profile.provider} linked`
+    ? `${state.session?.profile?.provider || "LinkedIn"} linked`
     : "Awaiting account link";
-  elements.profileMeta.textContent = connected
-    ? `${state.session.profile.name} | ${state.session.profile.email}`
-    : "Connect LinkedIn or start demo mode to test the sync pipeline.";
+  elements.profileMeta.textContent = state.authUser
+    ? `${state.authUser.name} | ${state.authUser.email}`
+    : "Connect LinkedIn to start syncing achievements into your resume.";
   elements.pendingMetric.textContent = String(metrics.pendingItems || 0);
   elements.totalMetric.textContent = String(metrics.totalAchievements || 0);
   elements.lastSyncMetric.textContent = String(metrics.lastSyncCount || 0);
 
-  elements.syncNowButton.disabled = !connected;
-  elements.simulateAchievementButton.disabled = !connected;
-  elements.saveResumeButton.disabled = !connected;
+  elements.syncNowButton.disabled = !state.session?.connected;
+  elements.simulateAchievementButton.disabled = !state.session?.connected;
+  elements.saveResumeButton.disabled = !state.session?.resume;
 }
 
 function renderProviders() {
-  const providers = state.session?.providers || [];
+  const providers =
+    state.session?.providers ||
+    [
+      {
+        name: "LinkedIn via Supabase",
+        status: state.authUser ? "Connected" : "Ready",
+        detail: "Supabase Auth handles the LinkedIn login flow directly in the frontend."
+      }
+    ];
   elements.providerCards.innerHTML = "";
 
   providers.forEach((provider) => {
@@ -296,7 +345,9 @@ function renderFeed() {
   if (!feed.length) {
     const empty = document.createElement("li");
     empty.className = "feed-item";
-    empty.textContent = "No achievements in the feed yet. Connect an account or simulate one.";
+    empty.textContent = state.authUser
+      ? "LinkedIn is connected. Once the backend is reachable, synced achievements will appear here."
+      : "No achievements in the feed yet. Connect an account or simulate one.";
     elements.achievementFeed.appendChild(empty);
     return;
   }
@@ -348,8 +399,8 @@ function renderBullets() {
 
 function renderResume() {
   const resume = state.session?.resume || {
-    name: "Your Name",
-    headline: "Your LinkedIn-connected resume draft",
+    name: state.authUser?.name || "Your Name",
+    headline: state.authUser ? "LinkedIn-connected resume draft" : "Your LinkedIn-connected resume draft",
     summary:
       "Connect LinkedIn and achievement sources to keep this resume current automatically.",
     achievements: [
@@ -379,7 +430,7 @@ function hydrateSessionFromUrl() {
     state.sessionId = sessionId;
     params.delete("sessionId");
     const nextUrl =
-      window.location.pathname + (params.toString() ? `?${params.toString()}` : "");
+      window.location.pathname + (params.toString() ? `?${params.toString()}` : "") + window.location.hash;
     window.history.replaceState({}, "", nextUrl);
   }
 }
@@ -391,15 +442,7 @@ function handleLinkedInResultBanner() {
     setNote("LinkedIn account connected successfully.");
   } else if (result === "failed") {
     setNote(`LinkedIn sign-in failed${params.get("error") ? `: ${params.get("error")}` : "."}`);
-  } else {
-    return;
   }
-
-  params.delete("linkedin");
-  params.delete("error");
-  const nextUrl =
-    window.location.pathname + (params.toString() ? `?${params.toString()}` : "");
-  window.history.replaceState({}, "", nextUrl);
 }
 
 function ensureSessionId() {
@@ -457,14 +500,33 @@ async function fetchJson(path, options = {}) {
   return response.json();
 }
 
+function normalizeSupabaseUser(user) {
+  if (!user) {
+    return null;
+  }
+
+  return {
+    id: user.id,
+    email: user.email || "Email unavailable",
+    name:
+      user.user_metadata?.full_name ||
+      user.user_metadata?.name ||
+      user.user_metadata?.preferred_username ||
+      user.email ||
+      "Resume Relay User",
+    headline: "LinkedIn-connected candidate",
+    profileUrl: user.user_metadata?.avatar_url || null
+  };
+}
+
 function createFallbackSession() {
   return {
     connected: false,
     mode: "setup",
     profile: {
       provider: "LinkedIn",
-      name: "Resume Relay",
-      email: "Service setup required",
+      name: state.authUser?.name || "Resume Relay",
+      email: state.authUser?.email || "Sign in to continue",
       headline: ""
     },
     settings: {
@@ -478,9 +540,9 @@ function createFallbackSession() {
     },
     providers: [
       {
-        name: "Resume Relay Service",
-        status: "Setup needed",
-        detail: "Point `frontend/config.js` to the deployed service so sign-in, sync, and profile actions can work."
+        name: "LinkedIn via Supabase",
+        status: state.authUser ? "Connected" : "Ready",
+        detail: "Supabase Auth handles the login flow directly. Backend sync becomes available once the service URL is configured."
       }
     ],
     feed: [],
@@ -493,7 +555,7 @@ function createFallbackSession() {
       lastSyncCount: 0
     },
     resume: {
-      name: "Your Name",
+      name: state.authUser?.name || "Your Name",
       headline: "Your LinkedIn-connected resume draft",
       summary:
         "Connect LinkedIn and achievement sources to keep this resume current automatically.",
