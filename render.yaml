@@ -1,0 +1,7 @@
+services:
+  - type: web
+    name: resume-relay-api
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start

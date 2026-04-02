@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Resume Relay</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;700&family=Instrument+Serif:ital@0;1&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div class="page-shell">
+      <header class="hero">
+        <div class="hero-copy">
+          <p class="eyebrow">Resume Relay</p>
+          <h1>Connect once. Keep your resume fresh automatically.</h1>
+          <p class="hero-text">
+            Resume Relay watches connected achievement sources, turns new wins
+            into resume bullets, and keeps a draft ready for the next
+            application cycle.
+          </p>
+          <div class="hero-actions">
+            <button class="primary-button" id="connectLinkedInButton">
+              Connect LinkedIn
+            </button>
+            <button class="secondary-button" id="connectDemoButton">
+              Start demo mode
+            </button>
+          </div>
+        </div>
+
+        <section class="hero-card">
+          <p class="card-label">MVP flow</p>
+          <ol>
+            <li>Connect LinkedIn and issuer sources once.</li>
+            <li>Incoming achievements land in the activity feed.</li>
+            <li>Sync jobs turn those into resume bullets automatically.</li>
+          </ol>
+          <p class="hero-note" id="noteBox">
+            Frontend on Vercel, backend on a free tier, LinkedIn OAuth handled from the API service.
+          </p>
+        </section>
+      </header>
+
+      <main class="workspace">
+        <section class="panel sync-panel">
+          <div class="panel-header">
+            <div>
+              <p class="panel-kicker">Connection</p>
+              <h2>Account and sync status</h2>
+            </div>
+            <span class="status-pill" id="sourceBadge">Awaiting account link</span>
+          </div>
+
+          <div class="status-grid">
+            <article class="insight-card">
+              <p class="insight-label">Account</p>
+              <p class="insight-value" id="connectionStatus">Not connected</p>
+            </article>
+            <article class="insight-card">
+              <p class="insight-label">OAuth</p>
+              <p class="insight-value" id="oauthStatus">Checking config</p>
+            </article>
+            <article class="insight-card">
+              <p class="insight-label">Sync worker</p>
+              <p class="insight-value" id="syncStatus">No sync yet</p>
+            </article>
+          </div>
+
+          <div class="metrics-grid">
+            <article class="metric-card">
+              <p class="insight-label">Pending</p>
+              <p class="metric-value" id="pendingMetric">0</p>
+            </article>
+            <article class="metric-card">
+              <p class="insight-label">Achievements</p>
+              <p class="metric-value" id="totalMetric">0</p>
+            </article>
+            <article class="metric-card">
+              <p class="insight-label">Last sync bullets</p>
+              <p class="metric-value" id="lastSyncMetric">0</p>
+            </article>
+          </div>
+
+          <p class="profile-meta" id="profileMeta">
+            Connect LinkedIn or start demo mode to test the sync pipeline.
+          </p>
+
+          <div class="action-row">
+            <button class="primary-button" id="syncNowButton">Run auto-sync</button>
+            <button class="ghost-button" id="simulateAchievementButton">
+              Simulate achievement
+            </button>
+            <button class="ghost-button" id="saveResumeButton">
+              Export resume
+            </button>
+            <button class="ghost-button" id="printResumeButton">
+              Print / PDF
+            </button>
+            <button class="ghost-button" id="disconnectButton">
+              Reset account
+            </button>
+          </div>
+
+          <div class="provider-section">
+            <div class="panel-subheader">
+              <h3>Connected sources</h3>
+            </div>
+            <div class="provider-grid" id="providerCards"></div>
+          </div>
+        </section>
+
+        <section class="panel profile-panel">
+          <div class="panel-header">
+            <div>
+              <p class="panel-kicker">Profile setup</p>
+              <h2>Resume preferences</h2>
+            </div>
+          </div>
+
+          <div class="form-grid">
+            <label class="inline-field">
+              <span>Name</span>
+              <input id="nameInput" type="text" placeholder="Aarav Mehta" />
+            </label>
+            <label class="inline-field">
+              <span>Headline</span>
+              <input id="headlineInput" type="text" placeholder="Data Analyst Candidate" />
+            </label>
+            <label class="inline-field">
+              <span>Target role</span>
+              <input id="targetRoleInput" type="text" placeholder="Product Analyst" />
+            </label>
+            <label class="inline-field">
+              <span>Sync cadence</span>
+              <select id="syncCadenceInput">
+                <option>Daily</option>
+                <option>Weekly</option>
+                <option>Manual review</option>
+              </select>
+            </label>
+          </div>
+
+          <label class="field-label" for="summaryInput">Professional summary</label>
+          <textarea
+            id="summaryInput"
+            rows="5"
+            placeholder="Craft a short summary that should stay at the top of the resume."
+          ></textarea>
+
+          <div class="toggle-grid">
+            <label class="toggle-card">
+              <input type="checkbox" id="linkedinProviderInput" checked />
+              <span>LinkedIn source</span>
+            </label>
+            <label class="toggle-card">
+              <input type="checkbox" id="issuerProviderInput" checked />
+              <span>Issuer connectors</span>
+            </label>
+            <label class="toggle-card">
+              <input type="checkbox" id="emailProviderInput" />
+              <span>Email parsing</span>
+            </label>
+          </div>
+
+          <div class="action-row">
+            <button class="primary-button" id="saveProfileButton">Save profile</button>
+          </div>
+        </section>
+
+        <section class="panel feed-panel">
+          <div class="panel-header">
+            <div>
+              <p class="panel-kicker">Achievement feed</p>
+              <h2>What the worker ingests</h2>
+            </div>
+          </div>
+
+          <ul class="feed-list" id="achievementFeed"></ul>
+
+          <div class="bullets-block">
+            <div class="panel-subheader">
+              <h3>Latest generated bullets</h3>
+              <span id="bulletCount">0 bullets</span>
+            </div>
+            <ul id="generatedBullets" class="generated-bullets"></ul>
+          </div>
+        </section>
+
+        <section class="panel history-panel">
+          <div class="panel-header">
+            <div>
+              <p class="panel-kicker">Sync history</p>
+              <h2>Recent refresh jobs</h2>
+            </div>
+          </div>
+          <ul class="history-list" id="syncHistoryList"></ul>
+        </section>
+
+        <section class="panel resume-panel">
+          <div class="panel-header">
+            <div>
+              <p class="panel-kicker">Live resume</p>
+              <h2>Auto-maintained draft</h2>
+            </div>
+          </div>
+
+          <div class="resume-sheet">
+            <div class="resume-top">
+              <div>
+                <h3 id="resumeName">Your Name</h3>
+                <p id="resumeHeadline">Your LinkedIn-connected resume draft</p>
+              </div>
+              <p class="resume-note">
+                Resume content updates after each successful sync job.
+              </p>
+            </div>
+
+            <section class="resume-section">
+              <div class="resume-section-heading">
+                <span>Summary</span>
+              </div>
+              <p id="resumeSummary">
+                Connect LinkedIn and other achievement sources to keep this resume current automatically.
+              </p>
+            </section>
+
+            <section class="resume-section">
+              <div class="resume-section-heading">
+                <span>Achievements</span>
+              </div>
+              <ul id="resumeAchievements" class="resume-list">
+                <li>Resume bullets will appear here after the sync engine processes a new achievement.</li>
+              </ul>
+            </section>
+
+            <section class="resume-section">
+              <div class="resume-section-heading">
+                <span>Skills</span>
+              </div>
+              <p id="resumeSkills">Continuous learning, Automation, Career growth</p>
+            </section>
+          </div>
+        </section>
+
+        <section class="panel architecture-panel">
+          <div class="panel-header">
+            <div>
+              <p class="panel-kicker">Architecture</p>
+              <h2>What powers the MVP</h2>
+            </div>
+          </div>
+          <ul class="architecture-list" id="architectureList"></ul>
+        </section>
+      </main>
+    </div>
+
+    <template id="providerTemplate">
+      <article class="provider-card">
+        <div class="provider-top">
+          <p class="provider-name"></p>
+          <span class="provider-status"></span>
+        </div>
+        <p class="provider-detail"></p>
+      </article>
+    </template>
+
+    <template id="feedItemTemplate">
+      <li class="feed-item">
+        <div class="feed-head">
+          <p class="feed-title"></p>
+          <p class="feed-meta"></p>
+        </div>
+        <p class="feed-body"></p>
+      </li>
+    </template>
+
+    <template id="historyItemTemplate">
+      <li class="history-item">
+        <p class="history-title"></p>
+        <p class="history-meta"></p>
+      </li>
+    </template>
+
+    <template id="bulletTemplate">
+      <li></li>
+    </template>
+
+    <script src="./config.js"></script>
+    <script src="./app.js"></script>
+  </body>
+</html>
