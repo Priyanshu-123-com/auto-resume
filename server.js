@@ -748,7 +748,7 @@ function getSessionId(request) {
 
 function getReturnTo(request) {
   if (typeof request.query.returnTo === "string" && request.query.returnTo) {
-    return request.query.returnTo;
+    return normalizeReturnTo(request.query.returnTo);
   }
 
   return getDefaultReturnTo();
@@ -760,6 +760,24 @@ function getDefaultReturnTo() {
   }
 
   return `http://localhost:${port}`;
+}
+
+function normalizeReturnTo(candidate) {
+  try {
+    const fallback = new URL(getDefaultReturnTo());
+    const requested = new URL(candidate);
+
+    if (process.env.FRONTEND_ORIGIN) {
+      const allowed = new URL(process.env.FRONTEND_ORIGIN);
+      if (requested.origin !== allowed.origin) {
+        return fallback.toString();
+      }
+    }
+
+    return requested.toString();
+  } catch (_error) {
+    return getDefaultReturnTo();
+  }
 }
 
 function readStore() {

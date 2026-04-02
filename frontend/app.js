@@ -50,11 +50,11 @@ const elements = {
 };
 
 async function start() {
+  handleLinkedInResultBanner();
   hydrateSessionFromUrl();
   bindEvents();
   await loadConfig();
   await loadSession();
-  handleLinkedInResultBanner();
   render();
 }
 
@@ -378,8 +378,6 @@ function hydrateSessionFromUrl() {
     setStoredSessionId(sessionId);
     state.sessionId = sessionId;
     params.delete("sessionId");
-    params.delete("linkedin");
-    params.delete("error");
     const nextUrl =
       window.location.pathname + (params.toString() ? `?${params.toString()}` : "");
     window.history.replaceState({}, "", nextUrl);
@@ -393,7 +391,15 @@ function handleLinkedInResultBanner() {
     setNote("LinkedIn account connected successfully.");
   } else if (result === "failed") {
     setNote(`LinkedIn sign-in failed${params.get("error") ? `: ${params.get("error")}` : "."}`);
+  } else {
+    return;
   }
+
+  params.delete("linkedin");
+  params.delete("error");
+  const nextUrl =
+    window.location.pathname + (params.toString() ? `?${params.toString()}` : "");
+  window.history.replaceState({}, "", nextUrl);
 }
 
 function ensureSessionId() {
